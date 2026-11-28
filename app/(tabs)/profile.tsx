@@ -1,21 +1,32 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { RefreshControl, useWindowDimensions } from 'react-native';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { Image, Platform, RefreshControl, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import { YStack, XStack, Text, Button, ScrollView, Spinner, View } from 'tamagui';
 import { useAppDispatch, useAppSelector } from '../../src/store';
 import { setProfile as setAuthProfile, clearAuth } from '../../src/store/slices/authSlice';
-import { setProfile as setStoreProfile, setProfileLoading, setProfileError, clearProfile } from '../../src/store/slices/profileSlice';
+import {
+  setProfile as setStoreProfile,
+  setProfileLoading,
+  setProfileError,
+  clearProfile,
+} from '../../src/store/slices/profileSlice';
 import { setDailyCalorieGoal, setTodayMeals } from '../../src/store/slices/dietSlice';
 import { CONFIG } from '../../src/constants/config';
 import { THEME } from '../../src/constants/theme';
 import { Profile } from '../../src/types/database';
-import { deleteCurrentUserAccount, getProfile } from '../../src/services/profileService';
+import {
+  deleteCurrentUserAccount,
+  getProfile,
+  removeUserAvatar,
+  uploadUserAvatar,
+} from '../../src/services/profileService';
 import { supabase, logSupabaseError, logUnexpectedError } from '../../src/services/supabase';
 import { useAppModal } from '../../src/components/ModalProvider';
 import { ProfileHeader } from './profile/ProfileHeader';
 import { ProfileMenuList } from './profile/ProfileMenuList';
-import { EditProfileModal } from './profile/EditProfileModal';
+import { EditProfileModal, EditProfileSection } from './profile/EditProfileModal';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -34,26 +45,40 @@ export default function ProfileScreen() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editInitialSection, setEditInitialSection] = useState<EditProfileSection>('personal');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [topAvatarError, setTopAvatarError] = useState(false);
+  const hasProfileRef = useRef(Boolean(profile));
+
+  useEffect(() => {
+    hasProfileRef.current = Boolean(profile);
+  }, [profile]);
+
+  useEffect(() => {
+    setTopAvatarError(false);
+  }, [profile?.avatar_url]);
+
+  const resolveCurrentUserId = useCallback(async (): Promise<string | null> => {
+    if (authUserId) return authUserId;
+    if (session?.user?.id) return session.user.id;
+    const { data: sessionData } = await supabase.auth.getSession();
+    return sessionData.session?.user?.id || null;
+  }, [authUserId, session?.user?.id]);
 
   // Hàm tải dữ liệu hồ sơ từ Supabase
   const loadProfile = useCallback(
-    async (isManualRefresh = false) => {
-      // Xác định userId hiện tại từ auth session
-      let currentUserId = authUserId;
-      if (!currentUserId) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        currentUserId = sessionData.session?.user?.id || null;
-      }
+    async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
+      const currentUserId = await resolveCurrentUserId();
 
       if (!currentUserId) {
         dispatch(setProfileLoading(false));
         return;
       }
 
-      if (isManualRefresh) {
+      if (mode === 'refresh') {
         setRefreshing(true);
-      } else {
+      } else if (mode === 'initial') {
         dispatch(setProfileLoading(true));
       }
 
@@ -79,34 +104,237 @@ export default function ProfileScreen() {
         const msg = err.message || 'Lỗi kết nối khi tải hồ sơ.';
         dispatch(setProfileError(msg));
       } finally {
-        if (isManualRefresh) {
+        if (mode === 'refresh') {
           setRefreshing(false);
-        } else {
+        } else if (mode === 'initial') {
           dispatch(setProfileLoading(false));
         }
       }
     },
-    [authUserId, dispatch]
+    [resolveCurrentUserId, dispatch]
   );
 
-  // Tự động load dữ liệu khi component mount
-  useEffect(() => {
-    loadProfile();
-  }, [loadProfile]);
+  // Tự động đồng bộ mỗi khi chuyển sang tab Cá nhân
+  useFocusEffect(
+    useCallback(() => {
+      void loadProfile(hasProfileRef.current ? 'silent' : 'initial');
+    }, [loadProfile])
+  );
 
   // Pull-to-refresh
   const onRefresh = useCallback(() => {
-    loadProfile(true);
+    void loadProfile('refresh');
   }, [loadProfile]);
 
-  // Cập nhật khi sửa thành công trong modal
-  const handleUpdateSuccess = (updatedProfile: Profile) => {
-    dispatch(setStoreProfile(updatedProfile));
-    dispatch(setAuthProfile(updatedProfile));
-    if (updatedProfile.daily_calorie_goal) {
-      dispatch(setDailyCalorieGoal(updatedProfile.daily_calorie_goal));
-    }
+  const openEditModal = (section: EditProfileSection = 'personal') => {
+    setEditInitialSection(section);
+    setIsEditModalOpen(true);
   };
+
+  // Cập nhật khi sửa thành công trong modal
+  const handleUpdateSuccess = useCallback(
+    (updatedProfile: Profile) => {
+      dispatch(setStoreProfile(updatedProfile));
+      dispatch(setAuthProfile(updatedProfile));
+      if (updatedProfile.daily_calorie_goal) {
+        dispatch(setDailyCalorieGoal(updatedProfile.daily_calorie_goal));
+      }
+    },
+    [dispatch]
+  );
+
+  // Chọn hoặc chụp ảnh đại diện rồi tải lên Supabase Storage
+  const handlePickAvatar = useCallback(
+    async (source: 'library' | 'camera') => {
+      const currentUserId = await resolveCurrentUserId();
+      if (!currentUserId) {
+        void modal.alert({
+          type: 'warning',
+          title: 'Cần đăng nhập',
+          message: 'Vui lòng đăng nhập lại để cập nhật ảnh đại diện.',
+        });
+        return;
+      }
+
+      try {
+        if (source === 'camera') {
+          const { status } = await ImagePicker.requestCameraPermissionsAsync();
+          if (status !== 'granted') {
+            void modal.alert({
+              type: 'warning',
+              title: 'Chưa cấp quyền camera',
+              message: 'Vui lòng cấp quyền camera trong Cài đặt để chụp ảnh đại diện.',
+            });
+            return;
+          }
+        } else {
+          const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (status !== 'granted') {
+            void modal.alert({
+              type: 'warning',
+              title: 'Chưa cấp quyền thư viện ảnh',
+              message: 'Vui lòng cấp quyền truy cập ảnh trong Cài đặt để chọn ảnh đại diện.',
+            });
+            return;
+          }
+        }
+
+        const pickerOptions: ImagePicker.ImagePickerOptions = {
+          mediaTypes: ['images'],
+          allowsEditing: true,
+          aspect: [1, 1],
+          quality: 0.7,
+          base64: true,
+        };
+
+        const result =
+          source === 'camera'
+            ? await ImagePicker.launchCameraAsync(pickerOptions)
+            : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+        if (result.canceled || !result.assets?.length) {
+          return;
+        }
+
+        const asset = result.assets[0];
+        setIsUploadingAvatar(true);
+
+        const { data, error } = await uploadUserAvatar(currentUserId, {
+          uri: asset.uri,
+          mimeType: asset.mimeType,
+          base64: asset.base64,
+        });
+
+        if (error || !data) {
+          void modal.alert({
+            type: 'error',
+            title: 'Chưa thể cập nhật ảnh đại diện',
+            message: error?.message || 'Vui lòng thử lại sau.',
+          });
+          return;
+        }
+
+        handleUpdateSuccess(data);
+        void modal.alert({
+          type: 'success',
+          title: 'Đã cập nhật ảnh đại diện',
+          message: 'Ảnh đại diện mới của bạn đã được lưu.',
+        });
+      } catch (err: any) {
+        void modal.alert({
+          type: 'error',
+          title: 'Lỗi tải ảnh',
+          message: err?.message || 'Không thể chọn hoặc tải ảnh đại diện.',
+        });
+      } finally {
+        setIsUploadingAvatar(false);
+      }
+    },
+    [resolveCurrentUserId, modal, handleUpdateSuccess]
+  );
+
+  // Xóa ảnh đại diện hiện tại
+  const handleRemoveAvatar = useCallback(async () => {
+    const currentUserId = await resolveCurrentUserId();
+    if (!currentUserId) return;
+
+    const ok = await modal.confirm({
+      title: 'Xóa ảnh đại diện?',
+      message: 'Ảnh đại diện hiện tại sẽ được gỡ bỏ và quay về biểu tượng mặc định.',
+      confirmText: 'Xóa ảnh',
+      cancelText: 'Hủy',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    try {
+      setIsUploadingAvatar(true);
+      const { data, error } = await removeUserAvatar(currentUserId);
+      if (error || !data) {
+        void modal.alert({
+          type: 'error',
+          title: 'Không thể xóa ảnh',
+          message: error?.message || 'Vui lòng thử lại sau.',
+        });
+        return;
+      }
+
+      handleUpdateSuccess(data);
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  }, [resolveCurrentUserId, modal, handleUpdateSuccess]);
+
+  // Mở bảng tùy chọn ảnh đại diện ngay trên ModalProvider
+  const handleOpenAvatarOptions = useCallback(() => {
+    if (isUploadingAvatar) return;
+
+    modal.show(
+      <YStack gap="$2.5" width="100%">
+        <Button
+          backgroundColor={THEME.colors.primary}
+          borderRadius={THEME.radius.md}
+          height={46}
+          onPress={() => {
+            modal.close();
+            void handlePickAvatar('library');
+          }}
+        >
+          <Text fontSize={14} fontWeight="700" color="#FFFFFF">
+            🖼️ Chọn ảnh từ thư viện
+          </Text>
+        </Button>
+
+        {Platform.OS !== 'web' ? (
+          <Button
+            backgroundColor="#E8EEFF"
+            borderRadius={THEME.radius.md}
+            height={46}
+            onPress={() => {
+              modal.close();
+              void handlePickAvatar('camera');
+            }}
+          >
+            <Text fontSize={14} fontWeight="700" color={THEME.colors.primaryDark}>
+              📷 Chụp ảnh mới
+            </Text>
+          </Button>
+        ) : null}
+
+        {profile?.avatar_url ? (
+          <Button
+            backgroundColor="#FEE2E2"
+            borderRadius={THEME.radius.md}
+            height={46}
+            onPress={() => {
+              modal.close();
+              void handleRemoveAvatar();
+            }}
+          >
+            <Text fontSize={14} fontWeight="700" color={THEME.colors.danger}>
+              🗑️ Xóa ảnh đại diện
+            </Text>
+          </Button>
+        ) : null}
+
+        <Button
+          backgroundColor="#F1F5F9"
+          borderRadius={THEME.radius.md}
+          height={44}
+          onPress={() => modal.close()}
+        >
+          <Text fontSize={14} fontWeight="600" color={THEME.colors.textMain}>
+            Hủy
+          </Text>
+        </Button>
+      </YStack>,
+      {
+        title: 'Ảnh đại diện',
+        dismissable: true,
+        maxWidth: 360,
+      }
+    );
+  }, [isUploadingAvatar, modal, handlePickAvatar, handleRemoveAvatar, profile?.avatar_url]);
 
   // Đăng xuất khỏi Supabase Auth và xóa toàn bộ state
   const handleSignOut = async () => {
@@ -221,7 +449,7 @@ export default function ProfileScreen() {
           borderRadius={THEME.radius.md}
           paddingHorizontal="$5"
           height={44}
-          onPress={() => loadProfile()}
+          onPress={() => void loadProfile('initial')}
         >
           <Text fontSize={14} fontWeight="700" color="#FFFFFF">
             Thử lại
@@ -233,7 +461,7 @@ export default function ProfileScreen() {
 
   return (
     <YStack flex={1} backgroundColor={THEME.colors.background}>
-      {/* TOP HEADER BAR (Khớp với hình mẫu docs/ui/06-profile/profile.png) */}
+      {/* TOP HEADER BAR */}
       <XStack
         width="100%"
         maxWidth={640}
@@ -262,7 +490,7 @@ export default function ProfileScreen() {
         </XStack>
 
         <XStack alignItems="center" gap="$2.5">
-          {/* Nút thông báo */}
+          {/* Nút thông báo (tạm giữ nguyên theo yêu cầu) */}
           <View
             width={38}
             height={38}
@@ -284,20 +512,30 @@ export default function ProfileScreen() {
             <Text fontSize={17}>🔔</Text>
           </View>
 
-          {/* Nút profile user */}
+          {/* Nút avatar profile mở chỉnh sửa hồ sơ */}
           <View
             width={38}
             height={38}
             borderRadius={19}
+            overflow="hidden"
             backgroundColor={THEME.colors.primary}
             alignItems="center"
             justifyContent="center"
-            onPress={() => setIsEditModalOpen(true)}
+            onPress={() => openEditModal('personal')}
             cursor="pointer"
           >
-            <Text fontSize={16} color="#FFFFFF">
-              👤
-            </Text>
+            {profile?.avatar_url && !topAvatarError ? (
+              <Image
+                source={{ uri: profile.avatar_url }}
+                style={{ width: 38, height: 38, borderRadius: 19 }}
+                resizeMode="cover"
+                onError={() => setTopAvatarError(true)}
+              />
+            ) : (
+              <Text fontSize={16} color="#FFFFFF">
+                👤
+              </Text>
+            )}
           </View>
         </XStack>
       </XStack>
@@ -342,7 +580,7 @@ export default function ProfileScreen() {
                 borderRadius={THEME.radius.md}
                 paddingHorizontal="$4"
                 height={42}
-                onPress={() => setIsEditModalOpen(true)}
+                onPress={() => openEditModal('personal')}
               >
                 <Text fontSize={14} fontWeight="700" color="#FFFFFF">
                   + Thiết lập hồ sơ ngay
@@ -351,23 +589,24 @@ export default function ProfileScreen() {
             </YStack>
           ) : (
             <>
-              {/* PROFILE HEADER (Avatar, Họ tên, ID, Email từ Auth, Badge, BMR, TDEE) */}
+              {/* PROFILE HEADER (Avatar, Họ tên, ID copy clipboard, Email từ Auth, Badge, BMR, TDEE) */}
               <ProfileHeader
                 profile={profile}
                 email={userEmail}
-                onEditAvatar={() => setIsEditModalOpen(true)}
+                onEditAvatar={handleOpenAvatarOptions}
+                isUploadingAvatar={isUploadingAvatar}
               />
 
               {/* MENU ITEMS (Hồ sơ sức khỏe, Thông số cơ thể, Nhắc nhở, Đổi mật khẩu) */}
               <ProfileMenuList
                 profile={profile}
-                onPressHealthProfile={() => setIsEditModalOpen(true)}
-                onPressBodyStats={() => setIsEditModalOpen(true)}
+                onPressHealthProfile={() => openEditModal('goal')}
+                onPressBodyStats={() => openEditModal('personal')}
                 onPressReminders={() =>
                   void modal.alert({
                     type: 'info',
                     title: 'Nhắc nhở',
-                    message: 'Tính năng nhắc nhở bữa ăn đang được kích hoạt.',
+                    message: 'Tính năng nhắc nhở bữa ăn đang được phát triển.',
                   })
                 }
                 onPressChangePassword={() => router.push('/security')}
@@ -375,7 +614,7 @@ export default function ProfileScreen() {
             </>
           )}
 
-          {/* NÚT ĐĂNG XUẤT (Nút màu đỏ dạng pill bo tròn theo thiết kế profile.png) */}
+          {/* NÚT ĐĂNG XUẤT */}
           <Button
             backgroundColor="#C5221F"
             borderRadius={THEME.radius.full}
@@ -421,6 +660,9 @@ export default function ProfileScreen() {
         profile={profile}
         userId={authUserId || session?.user?.id || ''}
         onSuccess={handleUpdateSuccess}
+        initialSection={editInitialSection}
+        onPressChangeAvatar={() => void handlePickAvatar('library')}
+        isUploadingAvatar={isUploadingAvatar}
       />
     </YStack>
   );

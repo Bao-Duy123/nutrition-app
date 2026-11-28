@@ -26,7 +26,14 @@
         "plugins": [
             "expo-router",
             "expo-web-browser",
-            "expo-status-bar"
+            "expo-status-bar",
+            [
+                "expo-image-picker",
+                {
+                    "photosPermission": "NutriTrack cần quyền truy cập thư viện ảnh để bạn chọn ảnh đại diện.",
+                    "cameraPermission": "NutriTrack cần quyền truy cập camera để bạn chụp ảnh đại diện."
+                }
+            ]
         ],
         "extra": {
             "router": {
