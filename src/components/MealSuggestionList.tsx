@@ -33,7 +33,7 @@ const SuggestionCard: React.FC<SuggestionCardProps> = ({ food, onAdd, adding, wi
         borderColor={THEME.colors.borderLight}
         padding="$3"
         gap="$2"
-        height="100%"
+        height={wide ? '100%' : undefined}
       >
         <Text fontSize={15} fontWeight="800" color={THEME.colors.textMain} numberOfLines={2}>
           {food.name}
@@ -43,7 +43,7 @@ const SuggestionCard: React.FC<SuggestionCardProps> = ({ food, onAdd, adding, wi
           <Text fontSize={12} fontWeight="800" color={THEME.colors.calories}>{food.calories} kcal</Text>
           <Text fontSize={12} fontWeight="700" color={THEME.colors.primaryDark}>P: {food.protein}g</Text>
         </XStack>
-        <Text fontSize={12} color={THEME.colors.textMuted} flex={1}>{food.reason}</Text>
+        <Text fontSize={12} color={THEME.colors.textMuted} flex={wide ? 1 : undefined}>{food.reason}</Text>
         <Button
           backgroundColor={THEME.colors.primary}
           borderRadius={THEME.radius.md}
