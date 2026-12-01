@@ -12,20 +12,16 @@ import { CustomButton } from '../src/components/CustomButton';
 import { CONFIG } from '../src/constants/config';
 import { THEME } from '../src/constants/theme';
 import {
-  ensureUserProfile,
-  formatSupabaseError,
   isInvalidCredentialsError,
   logSupabaseError,
   logUnexpectedError,
   supabase,
 } from '../src/services/supabase';
-import { useAppDispatch } from '../src/store';
-import { setProfile, setSession } from '../src/store/slices/authSlice';
-import { setDailyCalorieGoal } from '../src/store/slices/dietSlice';
+import { store, useAppDispatch } from '../src/store';
+import { setAuthLoading, setProfile, setProfileLoaded, setSession } from '../src/store/slices/authSlice';
 import { useAppModal } from '../src/components/ModalProvider';
 import { ForgotPasswordModal } from '../src/components/ForgotPasswordModal';
-import GeminiTestBox from "../src/components/GeminiTestBox";
-import { isUserOnboarded } from '../src/utils/validation';
+import { exchangeOAuthCallbackUrl } from '../src/utils/oauthCallback';
 
 
 WebBrowser.maybeCompleteAuthSession();
@@ -57,8 +53,8 @@ export default function LoginScreen() {
     };
   }, []);
 
-  const completeLogin = async (_session: Session) => {
-    // useAuth (onAuthStateChange) tải/tạo profile; app/index.tsx là nơi duy nhất điều hướng.
+  const completeLogin = async (session: Session) => {
+    // useAuthBootstrap (onAuthStateChange) tải/tạo profile; app/index.tsx là nơi duy nhất điều hướng.
     try {
       if (rememberEmail) {
         await AsyncStorage.setItem('saved-login-email', email.trim().toLowerCase());
@@ -67,6 +63,15 @@ export default function LoginScreen() {
       }
     } catch (error) {
       logUnexpectedError('auth.saveRememberedEmail', error);
+    }
+
+    // Đảm bảo Redux đã có session & trạng thái loading trước khi app/index.tsx mount,
+    // tránh app/index.tsx thấy isAuthenticated=false ở render đầu và đẩy ngược về /login.
+    if (store.getState().auth.userId !== session.user.id) {
+      dispatch(setProfile(null));
+      dispatch(setProfileLoaded(false));
+      dispatch(setAuthLoading(true));
+      dispatch(setSession(session));
     }
 
     router.replace('/');
@@ -180,83 +185,17 @@ export default function LoginScreen() {
       const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
       if (result.type !== 'success') return;
 
-      const callbackUrl = new URL(result.url);
-      const hashParams = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
-      const callbackError =
-        callbackUrl.searchParams.get('error_description') ??
-        callbackUrl.searchParams.get('error') ??
-        hashParams.get('error_description') ??
-        hashParams.get('error');
-      if (callbackError) {
+      const callbackResult = await exchangeOAuthCallbackUrl(result.url);
+      if (!callbackResult.session) {
         void modal.alert({
           type: 'error',
-          title: 'Đăng nhập Google thất bại',
-          message: logSupabaseError('auth.googleOAuth.callback', { message: callbackError }),
+          title: callbackResult.errorTitle,
+          message: callbackResult.errorMessage,
         });
         return;
       }
 
-      const code = callbackUrl.searchParams.get('code');
-      const accessToken = hashParams.get('access_token');
-      const refreshToken = hashParams.get('refresh_token');
-
-      if (code) {
-        const { data: sessionData, error: exchangeError } =
-          await supabase.auth.exchangeCodeForSession(code);
-        if (exchangeError) {
-          void modal.alert({
-            type: 'error',
-            title: 'Không thể tạo phiên đăng nhập',
-            message: logSupabaseError('auth.googleOAuth.exchangeCodeForSession', exchangeError),
-          });
-          return;
-        }
-        if (!sessionData.session) {
-          void modal.alert({
-            type: 'error',
-            title: 'Đăng nhập Google chưa hoàn tất',
-            message: 'Supabase không trả về phiên đăng nhập.',
-          });
-          return;
-        }
-
-        await completeLogin(sessionData.session);
-        return;
-      }
-
-      if (accessToken && refreshToken) {
-        const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (sessionError) {
-          void modal.alert({
-            type: 'error',
-            title: 'Không thể tạo phiên đăng nhập',
-            message: logSupabaseError('auth.googleOAuth.setSession', sessionError),
-          });
-          return;
-        }
-        if (!sessionData.session) {
-          void modal.alert({
-            type: 'error',
-            title: 'Đăng nhập Google chưa hoàn tất',
-            message: 'Supabase không trả về phiên đăng nhập.',
-          });
-          return;
-        }
-
-        await completeLogin(sessionData.session);
-        return;
-      }
-
-      const oauthError = { message: 'OAuth callback did not contain an authorization code or tokens.' };
-      console.error('[Supabase][auth.googleOAuth.callback]', oauthError);
-      void modal.alert({
-        type: 'error',
-        title: 'Đăng nhập Google chưa hoàn tất',
-        message: `${formatSupabaseError(oauthError)}\n\nKiểm tra Redirect URLs trong Supabase Auth.`,
-      });
+      await completeLogin(callbackResult.session);
     } catch (error) {
       void modal.alert({
         type: 'error',

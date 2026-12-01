@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Animated, useWindowDimensions } from 'react-native';
 import { Button, Spinner, Text, View, XStack, YStack } from 'tamagui';
 import { THEME } from '../constants/theme';
@@ -80,6 +80,12 @@ export const MealSuggestionList: React.FC<MealSuggestionListProps> = ({
 }) => {
   const { width } = useWindowDimensions();
   const wide = width >= 700;
+  const [isListVisible, setIsListVisible] = useState(true);
+
+  const handleGenerate = () => {
+    setIsListVisible(true);
+    onGenerate();
+  };
 
   return (
     <YStack
@@ -93,34 +99,62 @@ export const MealSuggestionList: React.FC<MealSuggestionListProps> = ({
           <Text fontSize={17} fontWeight="800" color={THEME.colors.textMain}>✨ Gợi ý món ăn bằng AI</Text>
           <Text fontSize={12} color={THEME.colors.textMuted}>Gợi ý mang tính tham khảo</Text>
         </YStack>
-        <Button
-          backgroundColor={THEME.colors.primary}
-          borderRadius={THEME.radius.md}
-          disabled={loading}
-          onPress={onGenerate}
-        >
-          {loading ? <Spinner size="small" color="#FFFFFF" /> : <Text color="#FFFFFF" fontSize={12} fontWeight="800">Gợi ý</Text>}
-        </Button>
+        <XStack gap="$2">
+          <Button
+            backgroundColor={THEME.colors.primary}
+            borderRadius={THEME.radius.md}
+            disabled={loading}
+            onPress={handleGenerate}
+          >
+            {loading ? <Spinner size="small" color="#FFFFFF" /> : <Text color="#FFFFFF" fontSize={12} fontWeight="800">Gợi ý</Text>}
+          </Button>
+          {isListVisible && (
+            <Button
+              backgroundColor="transparent"
+              borderWidth={1}
+              borderColor={THEME.colors.borderLight}
+              borderRadius={THEME.radius.md}
+              disabled={loading}
+              onPress={() => setIsListVisible(false)}
+            >
+              <Text color={THEME.colors.primaryDark} fontSize={12} fontWeight="800">Đóng</Text>
+            </Button>
+          )}
+        </XStack>
       </XStack>
 
-      {summary && !loading && (
+      {!isListVisible && (
+        <Button
+          alignSelf="flex-start"
+          backgroundColor="transparent"
+          borderWidth={1}
+          borderColor={THEME.colors.borderLight}
+          borderRadius={THEME.radius.md}
+          paddingHorizontal="$3"
+          onPress={() => setIsListVisible(true)}
+        >
+          <Text color={THEME.colors.primaryDark} fontSize={12} fontWeight="800">Mở lại danh sách</Text>
+        </Button>
+      )}
+
+      {isListVisible && summary && !loading && (
         <Text fontSize={12} color={THEME.colors.textMuted}>
           {summary.mealLabel}: còn {summary.remainingCalories} kcal · {summary.remainingProtein}g đạm
         </Text>
       )}
-      {loading && <Text fontSize={12} color={THEME.colors.textMuted}>Đang lọc món và hỏi AI...</Text>}
-      {!!error && (
+      {isListVisible && loading && <Text fontSize={12} color={THEME.colors.textMuted}>Đang lọc món và hỏi AI...</Text>}
+      {isListVisible && !!error && (
         <YStack gap="$2">
           <Text fontSize={12} color={THEME.colors.danger}>{error}</Text>
-          <Button alignSelf="flex-start" paddingHorizontal="$2" onPress={onGenerate} disabled={loading}>
+          <Button alignSelf="flex-start" paddingHorizontal="$2" onPress={handleGenerate} disabled={loading}>
             <Text color={THEME.colors.primaryDark} fontWeight="700">Thử lại</Text>
           </Button>
         </YStack>
       )}
-      {empty && !error && (
+      {isListVisible && empty && !error && (
         <Text fontSize={12} color={THEME.colors.textMuted}>Không còn món nào phù hợp với calo còn lại hôm nay.</Text>
       )}
-      {suggestions.length > 0 && (
+      {isListVisible && suggestions.length > 0 && (
         <XStack flexWrap="wrap" gap="$2">
           {suggestions.map((food, index) => (
             <SuggestionCard

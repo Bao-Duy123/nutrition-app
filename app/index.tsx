@@ -8,6 +8,7 @@ import { isUserOnboarded } from '../src/utils/validation';
 export default function InitialScreen() {
   const router = useRouter();
   const { isAuthenticated, isLoading, isProfileLoaded, profile, session } = useAuth();
+  //kiểm tra giá trị isBlocked nếu không block thì router 3 nhánh
   const isBlocked = isLoading || (isAuthenticated && !isProfileLoaded);
 
   useEffect(() => {

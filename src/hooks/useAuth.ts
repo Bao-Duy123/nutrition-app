@@ -6,11 +6,9 @@ import { setSession, setProfile, setProfileLoaded, setAuthLoading, clearAuth } f
 import { setDailyCalorieGoal } from '../store/slices/dietSlice';
 import { CONFIG } from '../constants/config';
 
-export const useAuth = () => {
+// Khởi tạo và duy trì listener Auth ở RootLayout trong suốt vòng đời ứng dụng
+export const useAuthBootstrap = () => {
   const dispatch = useAppDispatch();
-  const { session, userId, profile, isAuthenticated, isLoading, isProfileLoaded, error } = useAppSelector(
-    (state) => state.auth
-  );
 
   // Lắng nghe thay đổi trạng thái Auth của Supabase
   useEffect(() => {
@@ -40,7 +38,8 @@ export const useAuth = () => {
         }
       }
     };
-
+    // Kiểm tra xem trên máy có sẵn phiên đăng nhập cũ không (supabase.auth.getSession()).
+    // Nếu có, giữ nguyên trạng thái isLoading = true cho đến khi loadProfile chạy xong hoàn toàn.
     const initAuth = async () => {
       const eventVersionAtStart = authEventVersion;
       try {
@@ -77,9 +76,15 @@ export const useAuth = () => {
 
     initAuth();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, newSession) => {
       if (!isMounted) return;
       authEventVersion += 1;
+
+      if (event === 'TOKEN_REFRESHED' && newSession?.user) {
+        dispatch(setSession(newSession));
+        return;
+      }
+
       if (newSession?.user) {
         // Reset trước setSession để không có khoảnh khắc authenticated mà profile chưa sẵn sàng.
         dispatch(setProfile(null));
@@ -112,6 +117,14 @@ export const useAuth = () => {
       authListener.subscription.unsubscribe();
     };
   }, [dispatch]);
+};
+
+//state auth để lấy dữ liệu dùng chung
+export const useAuth = () => {
+  const dispatch = useAppDispatch();
+  const { session, userId, profile, isAuthenticated, isLoading, isProfileLoaded, error } = useAppSelector(
+    (state) => state.auth
+  );
 
   const signOut = async () => {
     try {
