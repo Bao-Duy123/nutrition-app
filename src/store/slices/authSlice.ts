@@ -8,6 +8,7 @@ interface AuthState {
   profile: Profile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isProfileLoaded: boolean;
   error: string | null;
 }
 
@@ -17,6 +18,7 @@ const initialState: AuthState = {
   profile: null,
   isAuthenticated: false,
   isLoading: true,
+  isProfileLoaded: false,
   error: null,
 };
 
@@ -34,6 +36,9 @@ export const authSlice = createSlice({
     setProfile: (state, action: PayloadAction<Profile | null>) => {
       state.profile = action.payload;
     },
+    setProfileLoaded: (state, action: PayloadAction<boolean>) => {
+      state.isProfileLoaded = action.payload;
+    },
     setAuthLoading: (state, action: PayloadAction<boolean>) => {
       state.isLoading = action.payload;
     },
@@ -47,10 +52,11 @@ export const authSlice = createSlice({
       state.profile = null;
       state.isAuthenticated = false;
       state.isLoading = false;
+      state.isProfileLoaded = false;
       state.error = null;
     },
   },
 });
 
-export const { setSession, setProfile, setAuthLoading, setAuthError, clearAuth } = authSlice.actions;
+export const { setSession, setProfile, setAuthLoading, setProfileLoaded, setAuthError, clearAuth } = authSlice.actions;
 export default authSlice.reducer;

@@ -57,8 +57,8 @@ export default function LoginScreen() {
     };
   }, []);
 
-  const completeLogin = async (session: Session) => {
-    dispatch(setSession(session));
+  const completeLogin = async (_session: Session) => {
+    // useAuth (onAuthStateChange) tải/tạo profile; app/index.tsx là nơi duy nhất điều hướng.
     try {
       if (rememberEmail) {
         await AsyncStorage.setItem('saved-login-email', email.trim().toLowerCase());
@@ -69,29 +69,7 @@ export default function LoginScreen() {
       logUnexpectedError('auth.saveRememberedEmail', error);
     }
 
-    const { data: profile, error: profileError } = await ensureUserProfile(session.user);
-
-    if (profileError) {
-      void modal
-        .alert({
-          type: 'error',
-          title: 'Không thể tải hồ sơ người dùng',
-          message: `Đăng nhập thành công nhưng chưa thể lấy thông tin hồ sơ.\n\n${formatSupabaseError(profileError)}`,
-        });
-      return;
-    }
-
-    dispatch(setProfile(profile));
-    if (profile?.daily_calorie_goal) {
-      dispatch(setDailyCalorieGoal(profile.daily_calorie_goal));
-    }
-
-    // Kiểm tra xem người dùng đã hoàn thành onboarding / nhập thông số sức khỏe chưa
-    if (isUserOnboarded(profile, session.user)) {
-      router.replace('/(tabs)');
-    } else {
-      router.replace('/onboarding');
-    }
+    router.replace('/');
   };
 
   const handleLogin = async () => {
@@ -171,7 +149,7 @@ export default function LoginScreen() {
       setGoogleLoading(true);
       const redirectTo = Platform.OS === 'web'
         ? window.location.origin
-        : makeRedirectUri({ scheme: 'nutritionapp', path: 'auth/callback' });
+        : makeRedirectUri({ path: 'auth/callback' });
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo, skipBrowserRedirect: true },
@@ -203,8 +181,12 @@ export default function LoginScreen() {
       if (result.type !== 'success') return;
 
       const callbackUrl = new URL(result.url);
+      const hashParams = new URLSearchParams(callbackUrl.hash.replace(/^#/, ''));
       const callbackError =
-        callbackUrl.searchParams.get('error_description') ?? callbackUrl.searchParams.get('error');
+        callbackUrl.searchParams.get('error_description') ??
+        callbackUrl.searchParams.get('error') ??
+        hashParams.get('error_description') ??
+        hashParams.get('error');
       if (callbackError) {
         void modal.alert({
           type: 'error',
@@ -215,37 +197,66 @@ export default function LoginScreen() {
       }
 
       const code = callbackUrl.searchParams.get('code');
-      if (!code) {
-        const oauthError = { message: 'OAuth callback did not contain an authorization code.' };
-        console.error('[Supabase][auth.googleOAuth.callback]', oauthError);
-        void modal.alert({
-          type: 'error',
-          title: 'Đăng nhập Google chưa hoàn tất',
-          message: `${formatSupabaseError(oauthError)}\n\nKiểm tra Redirect URLs trong Supabase Auth.`,
-        });
+      const accessToken = hashParams.get('access_token');
+      const refreshToken = hashParams.get('refresh_token');
+
+      if (code) {
+        const { data: sessionData, error: exchangeError } =
+          await supabase.auth.exchangeCodeForSession(code);
+        if (exchangeError) {
+          void modal.alert({
+            type: 'error',
+            title: 'Không thể tạo phiên đăng nhập',
+            message: logSupabaseError('auth.googleOAuth.exchangeCodeForSession', exchangeError),
+          });
+          return;
+        }
+        if (!sessionData.session) {
+          void modal.alert({
+            type: 'error',
+            title: 'Đăng nhập Google chưa hoàn tất',
+            message: 'Supabase không trả về phiên đăng nhập.',
+          });
+          return;
+        }
+
+        await completeLogin(sessionData.session);
         return;
       }
 
-      const { data: sessionData, error: exchangeError } =
-        await supabase.auth.exchangeCodeForSession(code);
-      if (exchangeError) {
-        void modal.alert({
-          type: 'error',
-          title: 'Không thể tạo phiên đăng nhập',
-          message: logSupabaseError('auth.googleOAuth.exchangeCodeForSession', exchangeError),
+      if (accessToken && refreshToken) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
         });
-        return;
-      }
-      if (!sessionData.session) {
-        void modal.alert({
-          type: 'error',
-          title: 'Đăng nhập Google chưa hoàn tất',
-          message: 'Supabase không trả về phiên đăng nhập.',
-        });
+        if (sessionError) {
+          void modal.alert({
+            type: 'error',
+            title: 'Không thể tạo phiên đăng nhập',
+            message: logSupabaseError('auth.googleOAuth.setSession', sessionError),
+          });
+          return;
+        }
+        if (!sessionData.session) {
+          void modal.alert({
+            type: 'error',
+            title: 'Đăng nhập Google chưa hoàn tất',
+            message: 'Supabase không trả về phiên đăng nhập.',
+          });
+          return;
+        }
+
+        await completeLogin(sessionData.session);
         return;
       }
 
-      await completeLogin(sessionData.session);
+      const oauthError = { message: 'OAuth callback did not contain an authorization code or tokens.' };
+      console.error('[Supabase][auth.googleOAuth.callback]', oauthError);
+      void modal.alert({
+        type: 'error',
+        title: 'Đăng nhập Google chưa hoàn tất',
+        message: `${formatSupabaseError(oauthError)}\n\nKiểm tra Redirect URLs trong Supabase Auth.`,
+      });
     } catch (error) {
       void modal.alert({
         type: 'error',

@@ -7,21 +7,21 @@ import { isUserOnboarded } from '../src/utils/validation';
 
 export default function InitialScreen() {
   const router = useRouter();
-  const { isAuthenticated, isLoading, profile, session } = useAuth();
+  const { isAuthenticated, isLoading, isProfileLoaded, profile, session } = useAuth();
+  const isBlocked = isLoading || (isAuthenticated && !isProfileLoaded);
 
   useEffect(() => {
-    if (!isLoading) {
-      if (isAuthenticated) {
-        if (isUserOnboarded(profile, session?.user)) {
-          router.replace('/(tabs)');
-        } else {
-          router.replace('/onboarding');
-        }
+    if (isBlocked) return;
+    if (isAuthenticated) {
+      if (isUserOnboarded(profile, session?.user)) {
+        router.replace('/(tabs)');
       } else {
-        router.replace('/login');
+        router.replace('/onboarding');
       }
+    } else {
+      router.replace('/login');
     }
-  }, [isAuthenticated, isLoading, profile, router]);
+  }, [isBlocked, isAuthenticated, profile, session, router]);
 
   return (
     <YStack

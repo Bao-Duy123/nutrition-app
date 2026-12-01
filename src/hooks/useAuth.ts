@@ -2,13 +2,13 @@ import { useEffect } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { ensureUserProfile, logSupabaseError, logUnexpectedError, supabase } from '../services/supabase';
 import { useAppDispatch, useAppSelector } from '../store';
-import { setSession, setProfile, setAuthLoading, clearAuth } from '../store/slices/authSlice';
+import { setSession, setProfile, setProfileLoaded, setAuthLoading, clearAuth } from '../store/slices/authSlice';
 import { setDailyCalorieGoal } from '../store/slices/dietSlice';
 import { CONFIG } from '../constants/config';
 
 export const useAuth = () => {
   const dispatch = useAppDispatch();
-  const { session, userId, profile, isAuthenticated, isLoading, error } = useAppSelector(
+  const { session, userId, profile, isAuthenticated, isLoading, isProfileLoaded, error } = useAppSelector(
     (state) => state.auth
   );
 
@@ -19,17 +19,26 @@ export const useAuth = () => {
     let profileLoadVersion = 0;
 
     const loadProfile = async (user: User, version: number) => {
-      const { data: userProfile, error } = await ensureUserProfile(user);
-      if (!isMounted || version !== profileLoadVersion) return;
-      if (error) {
-        console.error('[Auth][profile.restore] Could not restore or create profile.', {
-          message: error instanceof Error ? error.message : String(error),
-        });
-        dispatch(setProfile(null));
-        return;
+      try {
+        const { data: userProfile, error } = await ensureUserProfile(user);
+        if (!isMounted || version !== profileLoadVersion) return;
+        if (error) {
+          console.error('[Auth][profile.restore] Could not restore or create profile.', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+          dispatch(setProfile(null));
+          return;
+        }
+        dispatch(setProfile(userProfile));
+        dispatch(setDailyCalorieGoal(userProfile?.daily_calorie_goal ?? CONFIG.DEFAULT_DAILY_CALORIE_GOAL));
+      } catch (err) {
+        logUnexpectedError('auth.loadProfile', err);
+        if (isMounted && version === profileLoadVersion) dispatch(setProfile(null));
+      } finally {
+        if (isMounted && version === profileLoadVersion) {
+          dispatch(setProfileLoaded(true));
+        }
       }
-      dispatch(setProfile(userProfile));
-      dispatch(setDailyCalorieGoal(userProfile?.daily_calorie_goal ?? CONFIG.DEFAULT_DAILY_CALORIE_GOAL));
     };
 
     const initAuth = async () => {
@@ -50,6 +59,8 @@ export const useAuth = () => {
           if (currentSession?.user) {
             // Giữ màn khởi động chờ profile; setSession hiện tại kết thúc loading quá sớm.
             dispatch(setAuthLoading(true));
+            dispatch(setProfile(null));
+            dispatch(setProfileLoaded(false));
             const version = ++profileLoadVersion;
             await loadProfile(currentSession.user, version);
           }
@@ -69,11 +80,15 @@ export const useAuth = () => {
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, newSession) => {
       if (!isMounted) return;
       authEventVersion += 1;
+      if (newSession?.user) {
+        // Reset trước setSession để không có khoảnh khắc authenticated mà profile chưa sẵn sàng.
+        dispatch(setProfile(null));
+        dispatch(setProfileLoaded(false));
+      }
       dispatch(setSession(newSession));
       if (newSession?.user) {
         // Chờ loadProfile hoàn tất trước khi app/index quyết định route.
         dispatch(setAuthLoading(true));
-        dispatch(setProfile(null));
         const version = ++profileLoadVersion;
         setTimeout(() => {
           if (isMounted) {
@@ -117,6 +132,7 @@ export const useAuth = () => {
     profile,
     isAuthenticated,
     isLoading,
+    isProfileLoaded,
     error,
     signOut,
   };
