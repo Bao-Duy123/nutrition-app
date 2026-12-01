@@ -1,26 +1,58 @@
-import React from 'react';
-import { YStack, XStack, Text, View, Image } from 'tamagui';
+import React, { useEffect, useState } from 'react';
+import { Image, Platform } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { YStack, XStack, Text, View, Spinner } from 'tamagui';
 import { THEME } from '../../../src/constants/theme';
 import { Profile } from '../../../src/types/database';
-import { showAlert } from '../../../src/utils/showAlert';
+import { useAppModal } from '../../../src/components/ModalProvider';
 
 interface ProfileHeaderProps {
   profile: Profile | null;
   email?: string | null;
   onEditAvatar?: () => void;
+  isUploadingAvatar?: boolean;
 }
 
 export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
   profile,
   email,
   onEditAvatar,
+  isUploadingAvatar = false,
 }) => {
+  const modal = useAppModal();
+  const [imageError, setImageError] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [profile?.avatar_url]);
+
   const bmrValue = profile?.bmr ?? 0;
   const tdeeValue = profile?.tdee ?? 0;
   const userIdDisplay = profile?.id ? profile.id.slice(0, 8).toUpperCase() : '---';
 
-  const handleCopyId = () => {
-    showAlert('Thông báo', `ID tài khoản: ${profile?.id || userIdDisplay}`);
+  const badgeLabel =
+    profile?.subscription_tier ||
+    [profile?.goal_type, profile?.activity_level].filter(Boolean).join(' • ') ||
+    'Thành viên NutriTrack';
+
+  const handleCopyId = async () => {
+    const fullId = profile?.id || userIdDisplay;
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullId);
+      } else {
+        await Clipboard.setStringAsync(fullId);
+      }
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      void modal.alert({
+        type: 'info',
+        title: 'ID tài khoản',
+        message: fullId,
+      });
+    }
   };
 
   return (
@@ -41,17 +73,34 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
           shadowRadius={8}
           alignItems="center"
           justifyContent="center"
+          onPress={isUploadingAvatar ? undefined : onEditAvatar}
+          cursor={isUploadingAvatar ? 'default' : 'pointer'}
         >
-          {profile?.avatar_url ? (
+          {profile?.avatar_url && !imageError ? (
             <Image
               source={{ uri: profile.avatar_url }}
-              width={100}
-              height={100}
-              objectFit="cover"
+              style={{ width: 100, height: 100, borderRadius: 50 }}
+              resizeMode="cover"
+              onError={() => setImageError(true)}
             />
           ) : (
             <Text fontSize={42}>🧑</Text>
           )}
+
+          {isUploadingAvatar ? (
+            <View
+              position="absolute"
+              top={0}
+              left={0}
+              right={0}
+              bottom={0}
+              backgroundColor="rgba(15, 23, 42, 0.45)"
+              alignItems="center"
+              justifyContent="center"
+            >
+              <Spinner size="small" color="#FFFFFF" />
+            </View>
+          ) : null}
         </View>
 
         {/* Nút camera nhỏ ở góc dưới bên phải */}
@@ -67,8 +116,11 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
           borderColor="#FFFFFF"
           alignItems="center"
           justifyContent="center"
-          onPress={onEditAvatar}
-          cursor="pointer"
+          opacity={isUploadingAvatar ? 0.6 : 1}
+          onPress={isUploadingAvatar ? undefined : onEditAvatar}
+          cursor={isUploadingAvatar ? 'default' : 'pointer'}
+          role="button"
+          aria-label="Đổi ảnh đại diện"
         >
           <Text fontSize={14} color="#FFFFFF">
             📷
@@ -83,12 +135,14 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
         </Text>
 
         <XStack alignItems="center" gap="$2" onPress={handleCopyId} cursor="pointer">
-          <Text fontSize={13} color={THEME.colors.textMuted}>
-            ID: {userIdDisplay}
+          <Text fontSize={13} color={copiedId ? THEME.colors.success : THEME.colors.textMuted}>
+            {copiedId ? '✓ Đã sao chép ID' : `ID: ${userIdDisplay}`}
           </Text>
-          <Text fontSize={12} color={THEME.colors.primary}>
-            📋
-          </Text>
+          {!copiedId ? (
+            <Text fontSize={12} color={THEME.colors.primary}>
+              📋
+            </Text>
+          ) : null}
         </XStack>
 
         {email ? (
@@ -98,7 +152,7 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
         ) : null}
       </YStack>
 
-      {/* BADGE HỘI VIÊN */}
+      {/* BADGE TRẠNG THÁI HỒ SƠ */}
       <View
         backgroundColor="#E8EEFF"
         paddingHorizontal="$3"
@@ -108,7 +162,7 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
         <XStack alignItems="center" gap="$1.5">
           <View width={7} height={7} borderRadius={3.5} backgroundColor={THEME.colors.success} />
           <Text fontSize={12} fontWeight="600" color={THEME.colors.primaryDark}>
-            {profile?.subscription_tier || 'Gói Hội Viên Pro - Tự do cân chỉnh'}
+            {badgeLabel}
           </Text>
         </XStack>
       </View>
@@ -142,16 +196,20 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
                 alignItems="center"
                 justifyContent="center"
                 onPress={() =>
-                  showAlert(
-                    'BMR cơ sở là gì?',
-                    'BMR là năng lượng cơ thể ước tính cần để duy trì các hoạt động cơ bản khi nghỉ ngơi. Giá trị này được tính theo công thức Mifflin–St Jeor dựa trên cân nặng, chiều cao, tuổi và giới tính.'
-                  )
+                  void modal.alert({
+                    type: 'info',
+                    title: 'BMR cơ sở là gì?',
+                    message:
+                      'BMR là năng lượng cơ thể ước tính cần để duy trì các hoạt động cơ bản khi nghỉ ngơi. Giá trị này được tính theo công thức Mifflin–St Jeor dựa trên cân nặng, chiều cao, tuổi và giới tính.',
+                  })
                 }
                 role="button"
                 aria-label="Giải thích BMR cơ sở"
                 cursor="pointer"
               >
-                <Text fontSize={12} fontWeight="800" color={THEME.colors.primaryDark}>i</Text>
+                <Text fontSize={12} fontWeight="800" color={THEME.colors.primaryDark}>
+                  i
+                </Text>
               </View>
             </XStack>
             <Text fontSize={16} color={THEME.colors.primary}>
@@ -195,16 +253,20 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({
                 alignItems="center"
                 justifyContent="center"
                 onPress={() =>
-                  showAlert(
-                    'TDEE ước tính là gì?',
-                    'TDEE là tổng năng lượng cơ thể ước tính tiêu hao trong một ngày, gồm năng lượng cơ bản và hoạt động thể chất. Giá trị được ước tính bằng BMR nhân với hệ số hoạt động; nhu cầu thực tế có thể khác nhau.'
-                  )
+                  void modal.alert({
+                    type: 'info',
+                    title: 'TDEE ước tính là gì?',
+                    message:
+                      'TDEE là tổng năng lượng cơ thể ước tính tiêu hao trong một ngày, gồm năng lượng cơ bản và hoạt động thể chất. Giá trị được ước tính bằng BMR nhân với hệ số hoạt động; nhu cầu thực tế có thể khác nhau.',
+                  })
                 }
                 role="button"
                 aria-label="Giải thích TDEE ước tính"
                 cursor="pointer"
               >
-                <Text fontSize={12} fontWeight="800" color={THEME.colors.primaryDark}>i</Text>
+                <Text fontSize={12} fontWeight="800" color={THEME.colors.primaryDark}>
+                  i
+                </Text>
               </View>
             </XStack>
             <Text fontSize={16} color={THEME.colors.calories}>

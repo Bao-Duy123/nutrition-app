@@ -44,6 +44,11 @@ export default function HomeScreen() {
     : 0;
   const mealSuggestion = useMealSuggestion(todayMeals, calorieGoal);
   const [addingSuggestionId, setAddingSuggestionId] = React.useState<number | null>(null);
+  const [headerAvatarError, setHeaderAvatarError] = React.useState(false);
+
+  useEffect(() => {
+    setHeaderAvatarError(false);
+  }, [profile?.avatar_url]);
 
   const fetchDailyData = useCallback(async () => {
     if (!userId) return;
@@ -147,10 +152,21 @@ export default function HomeScreen() {
             circular
             width={44}
             height={44}
+            padding={0}
+            overflow="hidden"
             backgroundColor={THEME.colors.primaryDark}
             onPress={() => router.push('/(tabs)/profile')}
           >
-            <AppIcon name="person-outline" size={17} color="#FFFFFF" />
+            {profile?.avatar_url && !headerAvatarError ? (
+              <Image
+                source={{ uri: profile.avatar_url }}
+                style={{ width: 44, height: 44, borderRadius: 22 }}
+                resizeMode="cover"
+                onError={() => setHeaderAvatarError(true)}
+              />
+            ) : (
+              <AppIcon name="person-outline" size={17} color="#FFFFFF" />
+            )}
           </Button>
         </XStack>
 
