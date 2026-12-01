@@ -7,10 +7,18 @@ import { StatusBar } from 'expo-status-bar';
 import { store } from '../src/store';
 import config from '../tamagui.config';
 import { ModalProvider } from '../src/components/ModalProvider';
+import { useAuthBootstrap } from '../src/hooks/useAuth';
+
+function AuthBootstrap() {
+  useAuthBootstrap();
+  return null;
+}
 
 export default function RootLayout() {
   return (
+    //gọi global state để truyền hết vào trong toàn bộ màn hình index.. login..register
     <Provider store={store}>
+      <AuthBootstrap />
       <TamaguiProvider config={config} defaultTheme="light">
         <SafeAreaProvider>
           <StatusBar style="dark" />
